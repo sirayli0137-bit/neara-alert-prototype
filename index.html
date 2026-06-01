@@ -1,0 +1,2372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Neara — Asset Risk Viewport (prototype)</title>
+<meta name="viewport" content="width=1600">
+<style>
+  :root {
+    --bg: #16191f;
+    --bg-deep: #0f1116;
+    --panel: #1d2129;
+    --panel-light: #262b35;
+    --line: #2c313c;
+    --line-2: #3a4150;
+    --text: #e8eaed;
+    --text-dim: #9ba1ac;
+    --text-faint: #6b7280;
+    --magenta: #e83cc8;
+    --magenta-hot: #ff5ad8;
+    --cyan: #3ce0e0;
+    --orange: #ff8030;
+    --red: #eb3232;
+    --red-soft: #ff5252;
+    --green: #3cdc6e;
+    --yellow: #e4c646;
+    --shadow: 0 6px 24px rgba(0,0,0,0.45);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button { font-family: inherit; cursor: pointer; }
+
+  /* ── App shell ────────────────────────────────────────────────────────── */
+  .app {
+    display: grid;
+    grid-template-rows: 44px 1fr 28px;
+    height: 100vh;
+  }
+
+  /* ── Top bar ───────────────────────────────────────────────────────── */
+  .topbar {
+    display: flex;
+    align-items: stretch;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+    padding-right: 12px;
+  }
+  .tab {
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 18px;
+    border-right: 1px solid var(--line);
+    color: var(--text-dim);
+    font-size: 13px;
+    user-select: none;
+    cursor: pointer;
+    position: relative;
+  }
+  .tab.active {
+    color: var(--text);
+    background: var(--bg-deep);
+  }
+  .tab.active::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: var(--magenta);
+  }
+  .tab .x { color: var(--text-faint); margin-left: 4px; font-size: 11px; }
+  .tab.add { color: var(--text-faint); }
+
+  .topbar-spacer { flex: 1; }
+
+  .breadcrumb {
+    display: flex; align-items: center; gap: 4px;
+    color: var(--text-dim); font-size: 12px;
+    padding: 0 16px;
+  }
+  .breadcrumb .seg {
+    cursor: pointer; padding: 4px 8px; border-radius: 4px;
+  }
+  .breadcrumb .seg:hover { background: var(--panel); color: var(--text); }
+  .breadcrumb .seg.current { color: var(--text); font-weight: 500; cursor: default; }
+  .breadcrumb .sep { opacity: 0.4; font-size: 10px; }
+
+  .alerts-pill {
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 14px;
+    border-left: 1px solid var(--line);
+    color: var(--text);
+    font-size: 12px;
+    cursor: default;
+  }
+  .alerts-pill .count {
+    background: var(--red); color: white; font-weight: 600;
+    padding: 2px 7px; border-radius: 10px; font-size: 11px;
+  }
+
+  /* ── Main grid ─────────────────────────────────────────────────────── */
+  .main {
+    display: grid;
+    grid-template-columns: 1fr 480px;
+    overflow: hidden;
+    position: relative;
+  }
+  .viewport {
+    position: relative;
+    background: #0a0d12;
+    overflow: hidden;
+    /* Centre the aspect-frame so the letterbox bars are even on both sides. */
+    display: flex; align-items: center; justify-content: center;
+  }
+  /* Aspect frame — 16:9 container that sizes to fit viewport while
+     keeping the PNG and overlays in a stable coordinate system.
+     This is the fix for: overlays drifting when browser aspect changes. */
+  .aspect-frame {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 100%;
+    max-width: calc(100vh * 16 / 9);   /* fallback for older browsers */
+    overflow: hidden;
+  }
+  .viewport-bg {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;                  /* fills the 16:9 frame exactly */
+    transition: opacity .35s ease;
+  }
+  .vp-canvas {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+  }
+
+  /* The interactive overlay layer — captures clicks for hotspots */
+  .vp-overlay {
+    position: absolute; inset: 0;
+    pointer-events: none;
+  }
+  .vp-overlay > * { pointer-events: auto; }
+
+  /* ── Scan-position legend (asset view) ─────────────────────────── */
+  .scan-legend {
+    position: absolute; bottom: 16px; right: 16px;
+    display: flex; align-items: center; gap: 10px;
+    background: rgba(15,18,22,0.85);
+    border: 1px solid var(--line-2);
+    padding: 7px 12px;
+    border-radius: 999px;
+    font-size: 11px;
+    color: var(--text-dim);
+    backdrop-filter: blur(6px);
+    z-index: 8;
+  }
+  .scan-legend .green-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 0 3px rgba(60,220,110,0.25);
+  }
+  .scan-legend b { color: var(--text); font-weight: 500; }
+
+  /* ── Side panel ────────────────────────────────────────────────────── */
+  .sidepanel {
+    background: var(--panel);
+    border-left: 1px solid var(--line);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  /* Module tab row — outermost level (Properties/Control/Poles/Layers/FEA/Alerts).
+     Mirrors hi-fi frame 75:2. Tabs are tighter than panel-tabs because there are 6. */
+  .module-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--line);
+    height: 44px;
+    flex-shrink: 0;
+  }
+  .module-tab {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    color: var(--text-dim); font-size: 11px;
+    padding: 0 12px;
+    border-right: 1px solid var(--line);
+    cursor: pointer; user-select: none;
+    position: relative;
+    flex: 1;
+  }
+  .module-tab:last-child { border-right: none; }
+  .module-tab:hover { color: var(--text); }
+  .module-tab.active {
+    color: var(--text); background: var(--panel-light);
+  }
+  .module-tab.active::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: var(--magenta);
+  }
+  .module-tab .badge {
+    background: var(--red); color: white; font-weight: 600;
+    padding: 1px 6px; border-radius: 8px; font-size: 10px; line-height: 1;
+  }
+  .module-tab .add-icon { font-size: 13px; color: var(--text-faint); }
+
+  .panel-tabs {
+    display: flex; border-bottom: 1px solid var(--line); height: 36px;
+    flex-shrink: 0;
+  }
+  .panel-tab {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    color: var(--text-dim); font-size: 12px;
+    border-right: 1px solid var(--line);
+    cursor: pointer; user-select: none;
+    position: relative;
+  }
+  .panel-tab:last-child { border-right: none; }
+  .panel-tab:hover { color: var(--text); }
+  .panel-tab.active {
+    color: var(--text); background: var(--panel-light);
+  }
+  .panel-tab.active::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: var(--magenta);
+  }
+
+  /* Summary sub-tabs (Overview / Reasoning / Assignees) */
+  .sub-tabs {
+    display: flex; gap: 4px;
+    padding: 10px 20px 0;
+  }
+  .sub-tab {
+    background: transparent; border: 1px solid transparent;
+    color: var(--text-dim);
+    padding: 5px 10px; border-radius: 4px;
+    font-size: 11px; font-weight: 500;
+    cursor: pointer;
+  }
+  .sub-tab:hover { color: var(--text); }
+  .sub-tab.active {
+    background: var(--panel-light); color: var(--text);
+    border-color: var(--line-2);
+  }
+
+  /* Placeholder content for non-Alerts modules — honest about prototype scope */
+  .module-placeholder {
+    padding: 32px 24px;
+    color: var(--text-dim); font-size: 12px; line-height: 1.5;
+  }
+  .module-placeholder h3 {
+    font-size: 15px; color: var(--text); margin: 0 0 8px 0;
+  }
+  .module-placeholder .badge-row {
+    margin-top: 16px; display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .module-placeholder .badge-row .pill {
+    background: var(--panel-light); color: var(--text-dim);
+    border: 1px solid var(--line-2); padding: 4px 10px; font-size: 11px;
+  }
+  .module-placeholder .note {
+    margin-top: 18px; padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 11px; color: var(--text-faint);
+  }
+
+  /* Disabled prev/next button */
+  .detail-title .nav button[disabled] {
+    opacity: 0.4; cursor: not-allowed; filter: none !important;
+  }
+  .panel-body { flex: 1; overflow-y: auto; }
+  .panel-body::-webkit-scrollbar { width: 8px; }
+  .panel-body::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+  .panel-body::-webkit-scrollbar-track { background: var(--panel); }
+
+  /* ── Status bar ───────────────────────────────────────────────────── */
+  .statusbar {
+    display: flex; align-items: center; gap: 18px;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+    padding: 0 16px;
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+  .statusbar .lvl { color: var(--text-dim); }
+  .statusbar .scan { color: var(--green); }
+  .statusbar .scan::before {
+    content: "●"; margin-right: 6px;
+  }
+  .statusbar .grow { flex: 1; }
+
+  /* ── Toast ────────────────────────────────────────────────────────── */
+  .toast {
+    position: fixed; bottom: 56px; right: 504px;
+    background: var(--panel-light);
+    border: 1px solid var(--line-2);
+    border-left: 3px solid var(--green);
+    padding: 12px 18px;
+    border-radius: 6px;
+    box-shadow: var(--shadow);
+    font-size: 13px;
+    color: var(--text);
+    opacity: 0; transform: translateY(8px);
+    transition: opacity .25s, transform .25s;
+    z-index: 100;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* ── Generic panel content ───────────────────────────────────────── */
+  .section { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+  .section-label {
+    color: var(--text-faint); font-size: 10px; letter-spacing: 0.08em;
+    text-transform: uppercase; margin-bottom: 10px;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; font-size: 12px; }
+  .row .k { color: var(--text-dim); }
+  .row .v { color: var(--text); font-weight: 500; }
+  .pill {
+    display: inline-block; padding: 2px 8px; border-radius: 4px;
+    font-size: 10px; font-weight: 600; letter-spacing: 0.04em;
+    background: var(--line);
+  }
+  .pill.red { background: rgba(235,50,50,0.2); color: var(--red-soft); }
+  .pill.orange { background: rgba(255,128,48,0.2); color: var(--orange); }
+  .pill.cyan { background: rgba(60,224,224,0.18); color: var(--cyan); }
+  .pill.green { background: rgba(60,220,110,0.2); color: var(--green); }
+
+  /* ── Eagle view ──────────────────────────────────────────────────── */
+  .eagle-bg {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 30% 40%, #1a2030 0%, transparent 50%),
+      radial-gradient(circle at 70% 70%, #181c25 0%, transparent 50%),
+      #0a0d12;
+  }
+  .eagle-grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  /* Breakthrough glyph — a clickable risk marker on the network */
+  .glyph {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+    transition: transform .15s ease;
+  }
+  .glyph:hover { transform: translate(-50%, -50%) scale(1.1); }
+  .glyph-ring {
+    width: 56px; height: 56px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(15,18,22,0.7);
+    position: relative;
+    backdrop-filter: blur(2px);
+  }
+  .glyph-score { font-size: 18px; font-weight: 700; color: var(--text); }
+  .glyph-pulse {
+    position: absolute; inset: -4px;
+    border-radius: 50%;
+    border: 1px solid currentColor;
+    animation: pulse 2.4s ease-out infinite;
+    opacity: 0;
+  }
+  .glyph-label {
+    position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--text);
+    background: rgba(15,18,22,0.85);
+    padding: 3px 8px;
+    border-radius: 3px;
+    white-space: nowrap;
+    border: 1px solid var(--line-2);
+  }
+  @keyframes pulse {
+    0% { opacity: 0.6; transform: scale(1); }
+    100% { opacity: 0; transform: scale(2.2); }
+  }
+  .glyph.severity-high { color: var(--red-soft); }
+  .glyph.severity-med { color: var(--orange); }
+  .glyph.severity-low { color: var(--yellow); }
+
+  /* Eagle view: network SVG legend */
+  .eagle-legend {
+    position: absolute; bottom: 20px; right: 20px;
+    background: rgba(15,18,22,0.85);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 12px 14px;
+    font-size: 11px;
+    color: var(--text-dim);
+    backdrop-filter: blur(6px);
+  }
+  .eagle-legend .lg-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .eagle-legend .lg-swatch { width: 12px; height: 12px; border-radius: 50%; }
+
+  /* ── Regional view ──────────────────────────────────────────────── */
+  .cluster {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+    transition: transform .15s ease;
+  }
+  .cluster:hover { transform: translate(-50%, -50%) scale(1.08); }
+  .cluster-circle {
+    width: 44px; height: 44px; border-radius: 50%;
+    border: 2px solid currentColor;
+    background: rgba(15,18,22,0.85);
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(2px);
+  }
+  .cluster-count { font-size: 14px; font-weight: 700; color: var(--text); }
+  .cluster.severity-high { color: var(--red-soft); }
+  .cluster.severity-med { color: var(--orange); }
+  .cluster.severity-low { color: var(--green); }
+
+  /* ── Severity halo (composition signal) ─────────────────────────── */
+  /* Sits behind the chip. 4 arcs, one per threat. Arc colour = severity.
+     Arc opacity = (value / 100) * 0.7, so contribution intensity reads
+     at a glance without competing with the composite score in the chip. */
+  .severity-halo {
+    position: absolute;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+  }
+  .halo-label {
+    position: absolute;
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    color: var(--text);
+    text-transform: uppercase;
+    font-weight: 700;
+    white-space: nowrap;
+    /* Dark pill so the label reads against the busy LiDAR background */
+    background: rgba(15,18,22,0.88);
+    border: 1px solid var(--line-2);
+    padding: 3px 7px;
+    border-radius: 3px;
+    backdrop-filter: blur(2px);
+  }
+  .halo-label .val { color: var(--text); font-weight: 700; margin-left: 4px; }
+  .halo-label.high { border-left: 2px solid var(--red-soft); }
+  .halo-label.med  { border-left: 2px solid var(--orange); }
+  .halo-label.low  { border-left: 2px solid var(--green); }
+
+  /* Asset zoom — overlays */
+  .breach-marker {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .breach-marker .core {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--red); border: 2px solid white;
+    box-shadow: 0 0 0 6px rgba(235,50,50,0.25), 0 0 0 14px rgba(235,50,50,0.10);
+    animation: breach-pulse 2.4s ease-in-out infinite;
+  }
+  @keyframes breach-pulse {
+    0%, 100% { box-shadow: 0 0 0 6px rgba(235,50,50,0.25), 0 0 0 14px rgba(235,50,50,0.10); }
+    50% { box-shadow: 0 0 0 9px rgba(235,50,50,0.18), 0 0 0 20px rgba(235,50,50,0.05); }
+  }
+
+  .leader-svg {
+    position: absolute; inset: 0;
+    pointer-events: none;
+    width: 100%; height: 100%;
+  }
+
+  .asset-chip {
+    position: absolute;
+    background: white; color: #1a1d24;
+    border-radius: 6px;
+    padding: 10px 14px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    min-width: 180px;
+    cursor: default;
+    user-select: none;
+  }
+  .asset-chip .ac-id { font-size: 11px; color: #6b7280; font-weight: 600; letter-spacing: 0.04em; }
+  .asset-chip .ac-score {
+    font-size: 32px; font-weight: 700; line-height: 1; margin-top: 2px;
+    display: flex; align-items: baseline; gap: 8px;
+  }
+  .asset-chip .ac-severity {
+    background: var(--red); color: white;
+    padding: 2px 8px; border-radius: 3px; font-size: 10px;
+    font-weight: 700; letter-spacing: 0.04em;
+    align-self: center;
+  }
+  .asset-chip .ac-sub { font-size: 11px; color: #4a5260; margin-top: 4px; }
+  .asset-chip .ac-link {
+    color: var(--magenta); font-size: 11px; margin-top: 6px;
+    cursor: pointer;
+  }
+
+  /* Clearance tag overlay */
+  .clearance-tag {
+    position: absolute; transform: translate(-50%, -50%);
+    background: var(--cyan); color: #0a1d22;
+    padding: 3px 8px; border-radius: 4px;
+    font-size: 11px; font-weight: 600;
+    border: 1px solid rgba(0,0,0,0.3);
+  }
+
+  /* Off-screen compass strip */
+  .compass-strip {
+    position: absolute;
+    top: 56px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px;
+    background: rgba(15,18,22,0.85);
+    border: 1px solid var(--line-2);
+    border-radius: 999px;
+    padding: 6px 10px;
+    backdrop-filter: blur(6px);
+    opacity: 0; transform: translateX(-50%) translateY(-8px);
+    transition: opacity .25s, transform .25s;
+    pointer-events: none;
+  }
+  .compass-strip.show {
+    opacity: 1; transform: translateX(-50%) translateY(0);
+    pointer-events: auto;
+  }
+  .compass-pip {
+    display: flex; align-items: center; gap: 5px;
+    font-size: 11px; color: var(--text);
+    padding: 3px 8px; border-radius: 999px;
+    background: var(--panel);
+    cursor: pointer;
+    border: 1px solid var(--line);
+  }
+  .compass-pip:hover { background: var(--panel-light); }
+  .compass-pip .arrow { font-size: 13px; line-height: 1; }
+  .compass-pip.high .arrow { color: var(--red-soft); }
+  .compass-pip.med .arrow { color: var(--orange); }
+  .compass-pip.low .arrow { color: var(--yellow); }
+  .compass-pip .lab { font-weight: 600; }
+  .compass-pip .dist { color: var(--text-dim); }
+
+  /* Floating viewport controls (bottom-left) */
+  .vp-controls {
+    position: absolute; bottom: 16px; left: 16px;
+    display: flex; flex-direction: column; gap: 6px;
+    z-index: 10;
+  }
+  .vp-btn {
+    background: var(--panel);
+    border: 1px solid var(--line-2);
+    color: var(--text);
+    width: 36px; height: 36px;
+    border-radius: 4px;
+    font-size: 16px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(6px);
+    transition: background .15s;
+  }
+  .vp-btn:hover { background: var(--panel-light); }
+  .vp-btn.active { background: var(--magenta); color: white; border-color: transparent; }
+
+  /* Ranked queue list (regional view side panel) */
+  .queue-item {
+    display: grid;
+    grid-template-columns: 28px 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+    transition: background .12s;
+  }
+  .queue-item:hover { background: var(--panel-light); }
+  .queue-item .rank {
+    font-size: 11px; color: var(--text-faint); text-align: right;
+  }
+  .queue-item .qid { font-size: 13px; font-weight: 500; }
+  .queue-item .qsub { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+  .queue-item .qscore {
+    font-size: 18px; font-weight: 700;
+  }
+  .queue-item.selected { background: var(--panel-light); border-left: 3px solid var(--magenta); padding-left: 17px; }
+
+  /* Feeder list (eagle view side panel) */
+  .feeder-item {
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+  }
+  .feeder-item:hover { background: var(--panel-light); }
+  .feeder-item .fhd {
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .feeder-item .fid { font-size: 13px; font-weight: 500; }
+  .feeder-item .fscore { font-size: 18px; font-weight: 700; }
+  .feeder-item .fsub { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+  .feeder-item .fbar {
+    height: 4px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden;
+  }
+  .feeder-item .fbar > div { height: 100%; background: var(--red-soft); }
+
+  /* Asset detail panel content */
+  .detail-head { padding: 16px 20px 0; }
+  .detail-title {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 14px; font-weight: 500; color: var(--text);
+  }
+  .detail-title .nav { display: flex; gap: 6px; }
+  .detail-title .nav button {
+    background: var(--panel-light); border: 1px solid var(--line-2);
+    color: var(--text-dim); padding: 4px 10px; border-radius: 4px; font-size: 11px;
+  }
+  .detail-tabs {
+    display: flex; gap: 4px; margin-top: 12px;
+  }
+  .detail-tab {
+    background: transparent; border: none; color: var(--text-dim);
+    padding: 6px 10px; border-radius: 4px; font-size: 12px;
+    cursor: pointer;
+  }
+  .detail-tab.active { background: var(--panel-light); color: var(--text); }
+
+  .breakdown-row {
+    display: grid;
+    grid-template-columns: 92px 1fr 32px;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    font-size: 12px;
+  }
+  .breakdown-bar {
+    height: 6px; background: var(--line); border-radius: 3px; overflow: hidden;
+  }
+  .breakdown-bar > div { height: 100%; background: var(--orange); }
+  .breakdown-bar.high > div { background: var(--red-soft); }
+  .breakdown-bar.med > div { background: var(--orange); }
+  .breakdown-bar.low > div { background: var(--green); }
+  .breakdown-sub { font-size: 10px; color: var(--text-faint); margin-top: 2px; }
+  .breakdown-num { text-align: right; font-weight: 600; }
+
+  /* ── Asset header (provenance) — frame 33 section 1 ─────────────── */
+  .asset-header {
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .asset-header .ah-id {
+    font-size: 16px; font-weight: 700; color: var(--text);
+    letter-spacing: 0.02em;
+  }
+  .asset-header .ah-provenance {
+    margin-top: 4px;
+    font-size: 11px; color: var(--text-dim);
+    letter-spacing: 0.01em;
+  }
+  .asset-header .ah-provenance span + span::before {
+    content: "·"; margin: 0 6px; color: var(--text-faint);
+  }
+
+  /* ── Composite score — frame 33 section 2 (visual hero) ─────────── */
+  .composite-hero {
+    padding: 18px 20px;
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 18px;
+    align-items: center;
+  }
+  .composite-hero .score-num {
+    font-size: 56px; font-weight: 700; line-height: 0.95;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+  .composite-hero .score-out-of {
+    font-size: 13px; color: var(--text-faint); font-weight: 500;
+    margin-top: 4px;
+  }
+  .composite-hero .score-meta {
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .composite-hero .sev-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 4px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+    align-self: flex-start;
+  }
+  .composite-hero .sev-pill.high   { background: var(--red);    color: white; }
+  .composite-hero .sev-pill.med    { background: var(--orange); color: #1a1d24; }
+  .composite-hero .sev-pill.low    { background: var(--green);  color: #0a1d10; }
+  .composite-hero .delta {
+    font-size: 12px; color: var(--text-dim);
+  }
+  .composite-hero .delta b {
+    color: var(--red-soft); font-weight: 700;
+  }
+  .composite-hero .delta.neg b { color: var(--green); }
+  .composite-hero .delta.flat b { color: var(--text-dim); }
+  .composite-hero .meta-row {
+    font-size: 11px; color: var(--text-dim);
+  }
+  .composite-hero .meta-row b { color: var(--text); font-weight: 600; }
+  .composite-hero .meta-row .sep { margin: 0 6px; color: var(--text-faint); }
+
+  /* ── Recommended action panel — frame 33 section 4 (most valuable field) ─ */
+  /* Higher visual weight, AA-passing body text, clearer meta strip. */
+  .rec {
+    background: linear-gradient(180deg, #2e1810 0%, #1c0d0a 100%);
+    border: 1px solid rgba(255,128,48,0.35);
+    border-left: 3px solid var(--orange);
+    padding: 18px 20px;
+    margin: 16px 16px 0;
+    border-radius: 6px;
+  }
+  .rec-label {
+    color: var(--orange); font-size: 10px; letter-spacing: 0.12em;
+    font-weight: 700; text-transform: uppercase;
+    margin: 0;
+  }
+  .rec-title {
+    font-size: 22px; font-weight: 800; margin-top: 6px;
+    color: #fff5ec;                       /* warm white — pops on the warm gradient */
+    letter-spacing: 0.01em;
+    line-height: 1.1;
+  }
+  .rec-meta {
+    display: flex; gap: 0;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255,128,48,0.18);
+    font-size: 12px;
+    color: #d6c4b8;                       /* warm dim — better AA than text-dim here */
+  }
+  .rec-meta > div {
+    flex: 1; padding-right: 12px;
+    border-right: 1px solid rgba(255,128,48,0.18);
+  }
+  .rec-meta > div + div { padding-left: 12px; padding-right: 0; }
+  .rec-meta > div:last-child { border-right: none; }
+  .rec-meta .lk {
+    display: block; font-size: 10px;
+    text-transform: uppercase; letter-spacing: 0.08em;
+    color: #b89880; font-weight: 600; margin-bottom: 3px;
+  }
+  .rec-meta .vl { color: #fff5ec; font-weight: 700; font-size: 13px; }
+  .rec-body {
+    font-size: 13px; color: #e3d4c5;       /* AA-passing on the warm gradient */
+    margin-top: 14px; line-height: 1.5;
+  }
+  .rec-actions {
+    display: flex; gap: 10px;
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255,128,48,0.18);
+  }
+  .btn {
+    border: none; border-radius: 4px; padding: 8px 14px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+    cursor: pointer;
+    transition: filter .12s;
+  }
+  .btn:hover { filter: brightness(1.1); }
+  .btn-primary { background: var(--orange); color: white; }
+  .btn-secondary { background: var(--panel-light); color: var(--text); border: 1px solid var(--line-2); }
+
+  .alt {
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12px; color: var(--text-dim);
+  }
+  .alt .alt-lab { color: var(--text-faint); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 4px; }
+
+  /* Full action menu — frame 33 section 6 (six commitment levels) */
+  .more-actions {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px; padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .more-actions button {
+    background: var(--panel-light); border: 1px solid var(--line-2);
+    color: var(--text); padding: 8px 8px; border-radius: 4px;
+    font-size: 11px; font-weight: 500;
+    cursor: pointer;
+  }
+  .more-actions button:hover { border-color: var(--magenta); }
+  .more-actions button.commit { border-color: var(--magenta); color: var(--magenta); }
+  .more-actions .section-label {
+    grid-column: 1 / -1; margin-bottom: 4px;
+  }
+
+  /* Audit trail summary — frame 33 section 8 (in Summary, not just Audit tab) */
+  .audit-trail {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--line);
+    font-size: 11px;
+    color: var(--text-dim);
+    line-height: 1.5;
+  }
+  .audit-trail .at-row { display: flex; justify-content: space-between; padding: 2px 0; }
+  .audit-trail .at-row .k { color: var(--text-faint); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; }
+  .audit-trail .at-row .v { color: var(--text); font-weight: 500; text-align: right; }
+  .audit-trail .audit-link {
+    display: inline-block; margin-top: 8px;
+    color: var(--magenta); font-size: 11px; cursor: pointer;
+  }
+
+  .history { padding: 0 20px 20px; }
+  .history-row {
+    display: grid;
+    grid-template-columns: 12px 92px 1fr 36px;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    font-size: 11px;
+    border-bottom: 1px solid var(--line);
+  }
+  .history-row:last-child { border-bottom: none; }
+  .history-row .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-faint); }
+  .history-row .date { color: var(--text-dim); }
+  .history-row .desc { color: var(--text); }
+  .history-row .delta { text-align: right; font-weight: 600; }
+  .history-row .delta.neg { color: var(--green); }
+  .history-row .delta.pos { color: var(--red-soft); }
+
+  .help-link {
+    color: var(--magenta); font-size: 11px;
+    padding: 10px 20px;
+    cursor: pointer;
+  }
+
+  /* Empty / loading states */
+  .empty {
+    padding: 40px 24px; text-align: center; color: var(--text-faint); font-size: 12px;
+  }
+
+  /* Smooth transition between zoom levels */
+  .vp-state { transition: opacity .25s; }
+
+  /* ── Ghost outline (occluded assets) ─────────────────────────────── */
+  .ghost-layer {
+    position: absolute; inset: 0;
+    pointer-events: none;
+    width: 100%; height: 100%;
+    opacity: 0;
+    transition: opacity .25s;
+  }
+  .ghost-layer.show { opacity: 1; }
+  /* Ghost outline must read against busy vegetation — thicker stroke,
+     brighter accent, dark drop-shadow halo. */
+  .ghost-pole {
+    fill: none;
+    stroke: #ff7adb;            /* brighter than panel magenta, pops on green */
+    stroke-width: 2.5;
+    stroke-dasharray: 5 3;
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 4px rgba(0,0,0,0.7));
+  }
+  /* Label rendered as foreignObject inside SVG so we can style as HTML pill */
+  .ghost-label-pill {
+    display: inline-block;
+    background: rgba(15,18,22,0.9);
+    color: #ff9ce4;
+    border: 1px solid #ff7adb;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    border-radius: 3px;
+    white-space: nowrap;
+    backdrop-filter: blur(2px);
+  }
+  .ghost-legend {
+    position: absolute;
+    bottom: 56px; left: 64px;
+    background: rgba(15,18,22,0.85);
+    border: 1px solid var(--line-2);
+    border-left: 3px solid var(--magenta);
+    padding: 8px 12px;
+    font-size: 11px;
+    color: var(--text-dim);
+    border-radius: 4px;
+    backdrop-filter: blur(6px);
+    opacity: 0; transform: translateY(8px);
+    transition: opacity .25s, transform .25s;
+    pointer-events: none;
+  }
+  .ghost-legend.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+  .ghost-legend b { color: var(--magenta); }
+
+  /* ── Empty / no-red state ───────────────────────────────────────── */
+  .empty-state {
+    padding: 32px 24px;
+    text-align: left;
+  }
+  .empty-state .es-icon {
+    width: 40px; height: 40px;
+    border-radius: 50%;
+    background: rgba(60,220,110,0.12);
+    border: 2px solid var(--green);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--green); font-size: 18px;
+    margin-bottom: 14px;
+  }
+  .empty-state h3 {
+    margin: 0 0 6px 0; font-size: 15px; color: var(--text); font-weight: 600;
+  }
+  .empty-state p {
+    margin: 0 0 18px 0; color: var(--text-dim); font-size: 12px; line-height: 1.5;
+  }
+  .empty-state .es-stats {
+    background: var(--panel-light);
+    border: 1px solid var(--line-2);
+    border-radius: 6px;
+    padding: 14px;
+    margin-bottom: 18px;
+  }
+  .empty-state .es-stat-row {
+    display: flex; justify-content: space-between; padding: 4px 0;
+    font-size: 12px;
+  }
+  .empty-state .es-stat-row .k { color: var(--text-dim); }
+  .empty-state .es-stat-row .v { color: var(--text); font-weight: 500; }
+  .empty-state .es-back {
+    background: var(--magenta); color: white; border: none;
+    padding: 10px 16px; border-radius: 4px;
+    font-size: 12px; font-weight: 600; letter-spacing: 0.03em;
+    cursor: pointer;
+    width: 100%;
+  }
+  .empty-state .es-back:hover { filter: brightness(1.1); }
+  .empty-state .es-warning {
+    font-size: 11px; color: var(--yellow);
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  /* Regional viewport when low-risk feeder selected */
+  .quiet-grid::before {
+    content: "All-clear in current view"; position: absolute;
+    top: 50%; left: 50%; transform: translate(-50%, -50%);
+    color: var(--text-faint); font-size: 16px;
+    letter-spacing: 0.05em;
+  }
+
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ── Top bar ─────────────────────────────────────────────────────── -->
+  <div class="topbar">
+    <div class="tab active">Perspective <span class="x">✕</span></div>
+    <div class="tab">Modules <span class="x">✕</span></div>
+    <div class="tab add">+</div>
+    <div class="topbar-spacer"></div>
+    <div class="breadcrumb" id="breadcrumb"></div>
+    <div class="alerts-pill">
+      <span>Alerts</span>
+      <span class="count" id="alertCount">47</span>
+    </div>
+  </div>
+
+  <!-- ── Main: viewport + side panel ────────────────────────────────── -->
+  <div class="main">
+    <div class="viewport" id="viewport">
+      <!-- 16:9 aspect frame — keeps overlay coordinates aligned to the
+           PNG content regardless of browser size. -->
+      <div class="aspect-frame" id="aspectFrame">
+        <img id="vpBg" class="viewport-bg" style="display:none">
+        <div id="vpStateLayer"></div>
+        <!-- Interactive overlay layer -->
+        <div class="vp-overlay" id="vpOverlay"></div>
+      </div>
+
+      <!-- Off-screen compass strip -->
+      <div class="compass-strip" id="compassStrip">
+        <div class="compass-pip high"><span class="arrow">↑</span><span class="lab">POLE 4559</span><span class="dist">2.8 km N</span></div>
+        <div class="compass-pip high"><span class="arrow">↗</span><span class="lab">POLE 4571</span><span class="dist">1.4 km NE</span></div>
+        <div class="compass-pip med"><span class="arrow">→</span><span class="lab">POLE 4582</span><span class="dist">3.1 km E</span></div>
+        <div class="compass-pip med"><span class="arrow">↓</span><span class="lab">POLE 4533</span><span class="dist">0.9 km S</span></div>
+        <div class="compass-pip low"><span class="arrow">↙</span><span class="lab">POLE 4517</span><span class="dist">2.2 km SW</span></div>
+      </div>
+
+      <!-- Floating viewport controls -->
+      <div class="vp-controls">
+        <button class="vp-btn" id="btnZoomOut" title="Zoom out">−</button>
+        <button class="vp-btn" id="btnCompass" title="Off-screen indicators (compass strip)">◎</button>
+        <button class="vp-btn" id="btnGhost" title="Show occluded assets (X-ray)">⌖</button>
+        <button class="vp-btn" id="btnResetView" title="Reset to fit">⌂</button>
+      </div>
+
+      <!-- Ghost-outline legend (asset view, when toggle is on) -->
+      <div class="ghost-legend" id="ghostLegend">
+        Showing <b>3 occluded assets</b> through canopy · dashed = X-ray view
+      </div>
+    </div>
+
+    <div class="sidepanel" id="sidepanel">
+      <!-- Panel content populated by JS based on state -->
+    </div>
+  </div>
+
+  <!-- ── Status bar ───────────────────────────────────────────────────── -->
+  <div class="statusbar">
+    <span class="lvl" id="lvlIndicator">Eagle view · feeder network</span>
+    <span class="grow"></span>
+    <span class="scan">Scan position 2026-05-26 · 18:42 UTC</span>
+    <span>NESC clearance · AS 5577</span>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ───────────────────────────────────────────────────────────────────
+ *  Data — mock asset network. Real Neara would source from the
+ *  physics model + threat outputs; this is the shape, not the source.
+ * ─────────────────────────────────────────────────────────────────── */
+const FEEDERS = [
+  { id: "F4-NORTH",     name: "Feeder F4 — North spur",     score: 88, assetCount: 312, breaches: 12 },
+  { id: "F2-RIDGELINE", name: "Feeder F2 — Ridgeline",      score: 81, assetCount: 268, breaches: 9  },
+  { id: "F7-VALLEY",    name: "Feeder F7 — Valley loop",    score: 74, assetCount: 401, breaches: 7  },
+  { id: "F1-COASTAL",   name: "Feeder F1 — Coastal",        score: 62, assetCount: 220, breaches: 4  },
+  { id: "F9-EAST",      name: "Feeder F9 — East branch",    score: 51, assetCount: 188, breaches: 3  },
+  /* Deliberate low-risk feeder to surface the empty / no-red state.
+     Per design principle: "absence-of-red ≠ all clear" — the system
+     must say WHY there's nothing here, not stay silent. */
+  { id: "F6-INDUSTRIAL", name: "Feeder F6 — Industrial",    score: 28, assetCount: 122, breaches: 0 }
+];
+
+/* Eagle breakthrough glyphs — top-N worst assets across the whole network */
+const BREAKTHROUGH = [
+  { id: "POLE-4553", x: 36, y: 44, score: 84, severity: "high", feeder: "F4-NORTH" },
+  { id: "POLE-4571", x: 58, y: 36, score: 81, severity: "high", feeder: "F4-NORTH" },
+  { id: "POLE-4582", x: 72, y: 56, score: 78, severity: "high", feeder: "F2-RIDGELINE" },
+  { id: "POLE-2241", x: 22, y: 68, score: 72, severity: "med",  feeder: "F7-VALLEY" },
+  { id: "POLE-5119", x: 84, y: 72, score: 68, severity: "med",  feeder: "F1-COASTAL" }
+];
+
+/* Regional clusters — when zoomed into F4-NORTH region */
+const CLUSTERS = [
+  { id: "C1", x: 34, y: 38, count: 4, severity: "high", topAsset: "POLE-4553" },
+  { id: "C2", x: 52, y: 30, count: 8, severity: "high", topAsset: "POLE-4571" },
+  { id: "C3", x: 28, y: 60, count: 12, severity: "med", topAsset: "POLE-4554" },
+  { id: "C4", x: 64, y: 56, count: 3, severity: "med", topAsset: "POLE-4582" },
+  { id: "C5", x: 76, y: 78, count: 6, severity: "low", topAsset: "POLE-4561" },
+  { id: "C6", x: 48, y: 68, count: 9, severity: "low", topAsset: "POLE-4544" },
+  { id: "C7", x: 18, y: 30, count: 2, severity: "med", topAsset: "POLE-4519" }
+];
+
+/* Assets in the selected regional cluster (when drilling from C1) */
+const CLUSTER_ASSETS = [
+  { id: "POLE-4553", score: 84, top: "Vegetation · clearance breach", lastAction: "Inspected · 71d ago" },
+  { id: "POLE-4554", score: 76, top: "Sag · span 4421",               lastAction: "Trim · 207d ago" },
+  { id: "POLE-4555", score: 68, top: "Vegetation · encroachment",      lastAction: "Inspected · 71d ago" },
+  { id: "POLE-4549", score: 58, top: "Lean · 2.3°",                    lastAction: "Baseline" },
+  { id: "POLE-4551", score: 51, top: "Hardware age · crossarm",        lastAction: "Trim · 207d ago" },
+  { id: "POLE-4556", score: 44, top: "Vegetation · low growth rate",   lastAction: "Inspected · 71d ago" },
+  { id: "POLE-4550", score: 38, top: "Within tolerance",               lastAction: "—" },
+  { id: "POLE-4557", score: 22, top: "Within tolerance",               lastAction: "—" }
+];
+
+/* The ranked alert queue. Real Neara would source from the model;
+   this is hand-curated so Prev/Next has a coherent journey through
+   the top-10 worst assets in the current feeder. POLE-4553 is the
+   canonical first alert and the one the v5 PNG depicts. */
+const ASSET_DETAILS = [
+  {
+    id: "POLE-4553", rank: 1, score: 84, severity: "HIGH",
+    type: "Wood pole", height: "11.3 m", install: 2019, feeder: "F4-NORTH",
+    deltaSinceCapture: +14, worstThreat: "Vegetation", confidence: 95,
+    rules: ["NESC FAC-003", "AS 5577 § 4.2"],
+    source: "LiDAR 2026-04-22 · 95% conf",
+    breakdown: [
+      { name: "Vegetation", value: 78, severity: "high", sub: "NESC clearance · 1.3 m below" },
+      { name: "Clearance",  value: 65, severity: "med",  sub: "crossing road · 5.2 m" },
+      { name: "Sag",        value: 52, severity: "med",  sub: "span 4421 · 2°" },
+      { name: "Lean",       value: 18, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: {
+      action: "TRIM VEGETATION", within: "30 days", confidence: 91,
+      body: "Encroachment 1.3 m below NESC clearance; growth rate 2.4 m/yr brings asset below threshold within capture interval."
+    },
+    alternative: "Inspect first if crew capacity is constrained — defer trim to next cycle.",
+    history: [
+      { date: "2026-03-15", desc: "Inspected — no action", delta: "+0",  neg: false },
+      { date: "2025-11-02", desc: "Trim — completed",      delta: "−46", neg: true  },
+      { date: "2025-06-20", desc: "Baseline capture",      delta: "88",  neg: false }
+    ]
+  },
+  {
+    id: "POLE-4571", rank: 2, score: 81, severity: "HIGH",
+    type: "Wood pole", height: "12.1 m", install: 2017, feeder: "F4-NORTH",
+    rules: ["AS 5577 § 4.2"], source: "LiDAR 2026-04-22 · 92% conf",
+    deltaSinceCapture: +9, worstThreat: "Clearance", confidence: 92,
+    breakdown: [
+      { name: "Clearance",  value: 88, severity: "high", sub: "crossing road · 4.8 m · below 5.0 m AS 5577 min" },
+      { name: "Vegetation", value: 54, severity: "med",  sub: "encroachment 0.6 m above threshold" },
+      { name: "Sag",        value: 60, severity: "med",  sub: "span 4438 · 3.1° · long span" },
+      { name: "Lean",       value: 12, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: {
+      action: "RAISE CONDUCTOR", within: "14 days", confidence: 84,
+      body: "Road-crossing span 4438 is 4.8 m at hottest expected temperature — below AS 5577 minimum. Re-tension or replace span."
+    },
+    alternative: "Temporary traffic management while scheduling — risk if not addressed before high-load season.",
+    history: [
+      { date: "2026-04-02", desc: "Field crew measured 4.85 m", delta: "+3", neg: true },
+      { date: "2025-12-10", desc: "Re-tensioned",                delta: "−28", neg: true },
+      { date: "2025-06-20", desc: "Baseline capture",            delta: "106", neg: false }
+    ]
+  },
+  {
+    id: "POLE-4582", rank: 3, score: 78, severity: "HIGH",
+    type: "Wood pole", height: "10.7 m", install: 1988, feeder: "F2-RIDGELINE",
+    rules: ["AS 5577 § 6.1"], source: "LiDAR 2026-04-22 · 88% conf",
+    deltaSinceCapture: +6, worstThreat: "Lean", confidence: 88,
+    breakdown: [
+      { name: "Lean",       value: 82, severity: "high", sub: "4.6° from vertical · above 4.0° threshold" },
+      { name: "Hardware",   value: 64, severity: "med",  sub: "crossarm age 38 yr · class C" },
+      { name: "Vegetation", value: 42, severity: "low",  sub: "no contact, growth rate 1.1 m/yr" },
+      { name: "Sag",        value: 20, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: {
+      action: "STRAIGHTEN + GUY", within: "30 days", confidence: 78,
+      body: "Lean increased 0.4° since baseline. Soil saturation in adjacent slope likely contributing. Add downhill guy + re-set."
+    },
+    alternative: "Replace pole — higher cost but addresses class-C crossarm in same visit.",
+    history: [
+      { date: "2026-02-18", desc: "Visual inspection — flagged", delta: "+2", neg: true },
+      { date: "2025-09-08", desc: "Lean first detected 4.2°",    delta: "+8", neg: true },
+      { date: "2025-06-20", desc: "Baseline capture",            delta: "68", neg: false }
+    ]
+  },
+  {
+    id: "POLE-4554", rank: 4, score: 76, severity: "HIGH",
+    type: "Wood pole", height: "11.6 m", install: 2014, feeder: "F4-NORTH",
+    rules: ["NESC FAC-003"], source: "LiDAR 2026-04-22 · 91% conf",
+    deltaSinceCapture: +5, worstThreat: "Sag", confidence: 91,
+    breakdown: [
+      { name: "Sag",        value: 78, severity: "high", sub: "span 4421 · 4.2° · approaching threshold" },
+      { name: "Vegetation", value: 56, severity: "med",  sub: "0.8 m encroachment north side" },
+      { name: "Clearance",  value: 48, severity: "low",  sub: "5.6 m road crossing" },
+      { name: "Lean",       value: 22, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: {
+      action: "RE-TENSION SPAN 4421", within: "45 days", confidence: 86,
+      body: "Sag has increased 0.7° since last capture. Re-tensioning will reset slack and recover 6 m clearance margin."
+    },
+    alternative: "Combine with adjacent POLE-4555 work to amortise truck-roll cost.",
+    history: [
+      { date: "2026-01-22", desc: "Inspected — within tol",  delta: "+1", neg: true },
+      { date: "2025-11-02", desc: "Trim — adjacent vegetation", delta: "−12", neg: true },
+      { date: "2025-06-20", desc: "Baseline capture",            delta: "70", neg: false }
+    ]
+  },
+  {
+    id: "POLE-4555", rank: 5, score: 68, severity: "MED",
+    type: "Wood pole", height: "11.0 m", install: 2014, feeder: "F4-NORTH",
+    rules: ["NESC FAC-003"], source: "LiDAR 2026-04-22 · 89% conf",
+    deltaSinceCapture: +3, worstThreat: "Vegetation", confidence: 89,
+    breakdown: [
+      { name: "Vegetation", value: 64, severity: "med",  sub: "1.1 m encroachment, growth rate 1.8 m/yr" },
+      { name: "Sag",        value: 48, severity: "med",  sub: "span 4421 · 2.8°" },
+      { name: "Clearance",  value: 38, severity: "low",  sub: "5.4 m road crossing" },
+      { name: "Lean",       value: 14, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: {
+      action: "SCHEDULE TRIM", within: "60 days", confidence: 82,
+      body: "Encroachment approaching NESC threshold. Combine with adjacent POLE-4553 trim — same crew + same access."
+    },
+    alternative: "Defer 1 cycle if 4553 is addressed first — re-survey after to validate.",
+    history: [
+      { date: "2025-11-02", desc: "Trim — partial", delta: "−18", neg: true },
+      { date: "2025-06-20", desc: "Baseline capture", delta: "86", neg: false }
+    ]
+  },
+  {
+    id: "POLE-4549", rank: 6, score: 58, severity: "MED",
+    type: "Steel lattice", height: "30.0 m", install: 2004, feeder: "F4-NORTH",
+    rules: ["AS 5577 § 6.1"], source: "LiDAR 2026-04-22 · 90% conf",
+    deltaSinceCapture: +1, worstThreat: "Lean", confidence: 90,
+    breakdown: [
+      { name: "Lean",       value: 62, severity: "med",  sub: "2.3° from vertical · monitor" },
+      { name: "Hardware",   value: 48, severity: "med",  sub: "crossarm age 22 yr · class B" },
+      { name: "Vegetation", value: 28, severity: "low",  sub: "within clearance" },
+      { name: "Sag",        value: 14, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: {
+      action: "MONITOR · re-survey 90d", within: "90 days", confidence: 76,
+      body: "Lean stable for 3 captures. Trend bears watching — re-survey at next capture to confirm rate of change."
+    },
+    alternative: "Add downhill guy proactively if budget allows.",
+    history: [
+      { date: "2025-12-15", desc: "Inspected — stable",   delta: "−2", neg: true },
+      { date: "2025-06-20", desc: "Baseline capture",      delta: "60", neg: false }
+    ]
+  },
+  {
+    id: "POLE-4551", rank: 7, score: 51, severity: "MED",
+    type: "Wood pole", height: "10.4 m", install: 1998, feeder: "F4-NORTH",
+    rules: ["IEC 60826"], source: "LiDAR 2026-04-22 · 87% conf",
+    deltaSinceCapture: -2, worstThreat: "Hardware", confidence: 87,
+    breakdown: [
+      { name: "Hardware",   value: 58, severity: "med",  sub: "crossarm age 28 yr · class C · cracking observed" },
+      { name: "Lean",       value: 38, severity: "low",  sub: "1.4° within tolerance" },
+      { name: "Vegetation", value: 24, severity: "low",  sub: "within clearance" },
+      { name: "Sag",        value: 18, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: {
+      action: "REPLACE CROSSARM", within: "120 days", confidence: 81,
+      body: "Crossarm reached service-life threshold. Replace before next storm season."
+    },
+    alternative: "Bundle with POLE-4549 hardware refresh in same circuit.",
+    history: [
+      { date: "2026-02-04", desc: "Hardware inspection",    delta: "+4", neg: true },
+      { date: "2025-06-20", desc: "Baseline capture",       delta: "49", neg: false }
+    ]
+  },
+  {
+    id: "POLE-4556", rank: 8, score: 44, severity: "LOW",
+    type: "Wood pole", height: "11.0 m", install: 2014, feeder: "F4-NORTH",
+    rules: [], source: "LiDAR 2026-04-22 · 93% conf",
+    deltaSinceCapture: 0, worstThreat: "Vegetation", confidence: 93,
+    breakdown: [
+      { name: "Vegetation", value: 48, severity: "low",  sub: "growth rate 0.8 m/yr · low canopy" },
+      { name: "Clearance",  value: 36, severity: "low",  sub: "5.8 m road crossing · good" },
+      { name: "Sag",        value: 24, severity: "low",  sub: "within tolerance" },
+      { name: "Lean",       value: 12, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: {
+      action: "NO ACTION", within: "next cycle", confidence: 88,
+      body: "All factors within tolerance. Re-survey at next capture interval."
+    },
+    alternative: null,
+    history: [
+      { date: "2025-11-02", desc: "Trim — completed",      delta: "−6", neg: true },
+      { date: "2025-06-20", desc: "Baseline capture",      delta: "50", neg: false }
+    ]
+  },
+  {
+    id: "POLE-4550", rank: 9, score: 38, severity: "LOW",
+    type: "Wood pole", height: "10.8 m", install: 2014, feeder: "F4-NORTH",
+    rules: [], source: "LiDAR 2026-04-22 · 92% conf",
+    deltaSinceCapture: -1, worstThreat: "Sag", confidence: 92,
+    breakdown: [
+      { name: "Sag",        value: 42, severity: "low",  sub: "within tolerance · 1.2°" },
+      { name: "Hardware",   value: 38, severity: "low",  sub: "crossarm age 18 yr · class B" },
+      { name: "Vegetation", value: 22, severity: "low",  sub: "within clearance" },
+      { name: "Lean",       value: 10, severity: "low",  sub: "within tolerance" }
+    ],
+    recommendation: { action: "NO ACTION", within: "next cycle", confidence: 90, body: "All factors well within tolerance." },
+    alternative: null,
+    history: [
+      { date: "2025-06-20", desc: "Baseline capture", delta: "39", neg: false }
+    ]
+  },
+  {
+    id: "POLE-4557", rank: 10, score: 22, severity: "LOW",
+    type: "Wood pole", height: "10.6 m", install: 2014, feeder: "F4-NORTH",
+    rules: [], source: "LiDAR 2026-04-22 · 96% conf",
+    deltaSinceCapture: 0, worstThreat: "(none)", confidence: 96,
+    breakdown: [
+      { name: "Vegetation", value: 18, severity: "low", sub: "no encroachment detected" },
+      { name: "Clearance",  value: 22, severity: "low", sub: "good — 6.1 m road crossing" },
+      { name: "Sag",        value: 12, severity: "low", sub: "within tolerance" },
+      { name: "Lean",       value: 8,  severity: "low", sub: "within tolerance" }
+    ],
+    recommendation: { action: "NO ACTION", within: "next cycle", confidence: 94, body: "Healthy asset, no factors above thresholds." },
+    alternative: null,
+    history: [
+      { date: "2025-06-20", desc: "Baseline capture", delta: "22", neg: false }
+    ]
+  }
+];
+
+/* Accessor — returns the alert at the current queue index. */
+function currentAsset() { return ASSET_DETAILS[state.assetIndex] || ASSET_DETAILS[0]; }
+
+/* ───────────────────────────────────────────────────────────────────
+ *  State machine
+ * ─────────────────────────────────────────────────────────────────── */
+const state = {
+  zoom: "eagle",                 // 'eagle' | 'regional' | 'asset'
+  selectedFeeder: null,
+  selectedCluster: null,
+  selectedAsset: null,
+  assetIndex: 0,                 // index into ASSET_DETAILS — Prev/Next cycle this
+  compassVisible: false,
+  ghostVisible: false,
+  activeModule: "Alerts",        // 'Properties'|'Control'|'Poles'|'Layers'|'FEA'|'Alerts'
+  detailTab: "Summary",          // 'Summary'|'Threats'|'History'|'Audit'
+  summarySubTab: "Overview"      // 'Overview'|'Reasoning'|'Assignees'
+};
+
+/* Keep assetIndex in sync when a specific asset is selected by id. */
+function syncAssetIndex(id) {
+  if (!id) return;
+  const i = ASSET_DETAILS.findIndex(a => a.id === id);
+  if (i >= 0) state.assetIndex = i;
+}
+
+function setZoom(level, opts={}) {
+  state.zoom = level;
+  if (opts.feeder !== undefined)  state.selectedFeeder = opts.feeder;
+  if (opts.cluster !== undefined) state.selectedCluster = opts.cluster;
+  if (opts.asset !== undefined) {
+    state.selectedAsset = opts.asset;
+    syncAssetIndex(opts.asset);
+  }
+  render();
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ *  Renderers
+ * ─────────────────────────────────────────────────────────────────── */
+function render() {
+  renderBreadcrumb();
+  renderStatus();
+  renderViewport();
+  renderSidepanel();
+}
+
+function renderBreadcrumb() {
+  const bc = document.getElementById("breadcrumb");
+  const parts = [];
+  parts.push(`<span class="seg ${state.zoom === 'eagle' ? 'current' : ''}" data-go="eagle">Network</span>`);
+  if (state.zoom !== "eagle") {
+    parts.push(`<span class="sep">▸</span>`);
+    parts.push(`<span class="seg ${state.zoom === 'regional' ? 'current' : ''}" data-go="regional">${state.selectedFeeder || 'F4-NORTH'}</span>`);
+  }
+  if (state.zoom === "asset") {
+    // Follow whichever asset Prev/Next has landed on.
+    const assetId = currentAsset().id;
+    parts.push(`<span class="sep">▸</span>`);
+    parts.push(`<span class="seg current">${assetId}</span>`);
+  }
+  bc.innerHTML = parts.join("");
+  bc.querySelectorAll(".seg").forEach(seg => {
+    seg.addEventListener("click", () => {
+      const go = seg.getAttribute("data-go");
+      if (go === "eagle") setZoom("eagle");
+      else if (go === "regional") setZoom("regional", { feeder: state.selectedFeeder || "F4-NORTH" });
+    });
+  });
+}
+
+function renderStatus() {
+  const el = document.getElementById("lvlIndicator");
+  if (state.zoom === "eagle")    el.textContent = "Eagle view · feeder network · 1,389 assets · 35 breaches";
+  if (state.zoom === "regional") el.textContent = `Regional view · ${state.selectedFeeder} · ${CLUSTERS.length} clusters · 44 assets`;
+  if (state.zoom === "asset")    el.textContent = `Asset view · ${state.selectedAsset} · capture 2026-05-26`;
+}
+
+function renderViewport() {
+  const bg = document.getElementById("vpBg");
+  const layer = document.getElementById("vpStateLayer");
+  const overlay = document.getElementById("vpOverlay");
+
+  if (state.zoom === "asset") {
+    bg.style.display = "block";
+    // Cache-bust on every render so PNG updates pick up without a hard refresh.
+    bg.src = "slide38-hifi-v5.png?v=" + (window.__pngVer || (window.__pngVer = Date.now()));
+    layer.innerHTML = renderGhostLayer();
+    overlay.innerHTML = renderAssetOverlays();
+    wireAssetOverlays();
+  } else {
+    bg.style.display = "none";
+    if (state.zoom === "eagle") {
+      layer.innerHTML = renderEagle();
+      overlay.innerHTML = "";
+      wireEagle();
+    } else if (state.zoom === "regional") {
+      layer.innerHTML = renderRegional();
+      overlay.innerHTML = "";
+      wireRegional();
+    }
+  }
+
+  // Ghost outline visibility + legend — only meaningful in asset view
+  const ghostLayer = document.querySelector(".ghost-layer");
+  if (ghostLayer) ghostLayer.classList.toggle("show", state.ghostVisible && state.zoom === "asset");
+  const ghostLegend = document.getElementById("ghostLegend");
+  ghostLegend.classList.toggle("show", state.ghostVisible && state.zoom === "asset");
+
+  // Compass strip — only relevant in asset view
+  const compass = document.getElementById("compassStrip");
+  compass.classList.toggle("show", state.zoom === "asset" && state.compassVisible);
+
+  // Zoom-out button enabled only when zoomed in
+  document.getElementById("btnZoomOut").style.opacity = state.zoom === "eagle" ? "0.4" : "1";
+  document.getElementById("btnCompass").classList.toggle("active", state.compassVisible);
+  document.getElementById("btnGhost").classList.toggle("active", state.ghostVisible);
+  // Ghost button is only meaningful in asset view — dim it elsewhere.
+  document.getElementById("btnGhost").style.opacity = state.zoom === "asset" ? "1" : "0.4";
+}
+
+/* ── Eagle network ─────────────────────────────────────────────── */
+function renderEagle() {
+  // SVG: simulated feeder network spanning the viewport
+  const svg = `
+    <div class="eagle-bg"></div>
+    <div class="eagle-grid"></div>
+    <svg class="vp-canvas" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <!-- Heatmap halos behind risk hotspots -->
+      <defs>
+        <radialGradient id="heatHigh"><stop offset="0%" stop-color="#eb3232" stop-opacity="0.45"/><stop offset="100%" stop-color="#eb3232" stop-opacity="0"/></radialGradient>
+        <radialGradient id="heatMed"><stop offset="0%" stop-color="#ff8030" stop-opacity="0.35"/><stop offset="100%" stop-color="#ff8030" stop-opacity="0"/></radialGradient>
+        <radialGradient id="heatLow"><stop offset="0%" stop-color="#e4c646" stop-opacity="0.20"/><stop offset="100%" stop-color="#e4c646" stop-opacity="0"/></radialGradient>
+      </defs>
+      <circle cx="36" cy="44" r="14" fill="url(#heatHigh)"/>
+      <circle cx="58" cy="36" r="13" fill="url(#heatHigh)"/>
+      <circle cx="72" cy="56" r="12" fill="url(#heatHigh)"/>
+      <circle cx="22" cy="68" r="10" fill="url(#heatMed)"/>
+      <circle cx="84" cy="72" r="9"  fill="url(#heatMed)"/>
+      <circle cx="48" cy="80" r="8"  fill="url(#heatLow)"/>
+
+      <!-- Feeder network — magenta primary lines + branches -->
+      <g stroke="#e83cc8" stroke-width="0.35" fill="none" opacity="0.9">
+        <path d="M 8 22 Q 28 28, 36 44 T 58 36 T 78 30"/>
+        <path d="M 36 44 L 28 60 L 22 68"/>
+        <path d="M 58 36 L 64 50 L 72 56 L 84 72"/>
+        <path d="M 72 56 L 80 70 L 92 78"/>
+        <path d="M 8 22 L 12 8"/>
+        <path d="M 36 44 L 48 80"/>
+      </g>
+      <g stroke="#a82a8e" stroke-width="0.18" fill="none" opacity="0.6">
+        <path d="M 14 18 L 22 24 M 18 30 L 26 32 M 30 50 L 36 56 M 42 36 L 50 42 M 54 50 L 60 56"/>
+        <path d="M 66 40 L 74 44 M 68 64 L 76 68 M 82 60 L 88 66"/>
+        <path d="M 24 70 L 18 76 M 26 76 L 32 82 M 50 76 L 56 86"/>
+      </g>
+
+      <!-- Substations -->
+      <g fill="#3ce0e0" stroke="#0a0d12" stroke-width="0.25">
+        <rect x="6" y="20" width="3" height="3"/>
+        <rect x="76" y="28" width="3" height="3"/>
+        <rect x="90" y="76" width="3" height="3"/>
+      </g>
+    </svg>
+
+    <!-- Breakthrough glyphs (clickable) -->
+    ${BREAKTHROUGH.map(b => `
+      <div class="glyph severity-${b.severity}" style="left:${b.x}%;top:${b.y}%"
+           data-asset="${b.id}" data-feeder="${b.feeder}">
+        <div class="glyph-pulse"></div>
+        <div class="glyph-ring"><span class="glyph-score">${b.score}</span></div>
+        <div class="glyph-label">${b.id} · ${b.feeder}</div>
+      </div>
+    `).join("")}
+
+    <!-- Legend -->
+    <div class="eagle-legend">
+      <div style="color:var(--text); font-size:11px; margin-bottom:6px; font-weight:600;">Heatmap · network risk</div>
+      <div class="lg-row"><div class="lg-swatch" style="background:#eb3232"></div>High composite (≥75)</div>
+      <div class="lg-row"><div class="lg-swatch" style="background:#ff8030"></div>Medium (50–74)</div>
+      <div class="lg-row"><div class="lg-swatch" style="background:#e4c646"></div>Low (25–49)</div>
+      <div style="color:var(--text-faint); margin-top:8px; font-size:10px;">Numbered glyphs = breakthrough assets (lossless at count level)</div>
+    </div>
+
+    <!-- Δ callout — surfaces "what changed since last capture" in the
+         viewport itself, not just the side panel. -->
+    <div style="position:absolute; top:20px; right:20px;
+                background:rgba(15,18,22,0.85); border:1px solid var(--line-2);
+                border-left:3px solid var(--yellow);
+                border-radius:6px; padding:12px 16px;
+                backdrop-filter:blur(6px);
+                font-size:11px; color:var(--text-dim); max-width:260px;">
+      <div style="color:var(--text); font-size:12px; font-weight:600; margin-bottom:4px;">
+        4 new alerts since 2026-05-19
+      </div>
+      <div>
+        +6 high-severity assets · −2 dismissed.
+        <span style="color:var(--magenta); cursor:pointer;">Show diff →</span>
+      </div>
+    </div>
+  `;
+  return svg;
+}
+
+function wireEagle() {
+  document.querySelectorAll(".glyph").forEach(g => {
+    g.addEventListener("click", () => {
+      const asset = g.getAttribute("data-asset");
+      const feeder = g.getAttribute("data-feeder");
+      setZoom("regional", { feeder, asset: null, cluster: null });
+    });
+  });
+}
+
+/* ── Regional clustered view ──────────────────────────────────── */
+/* When the selected feeder has zero high-severity assets, render a
+   quiet network with no glyphs — the side panel makes absence
+   explicit instead of pretending it's "all clear". */
+function isEmptyFeeder() {
+  if (!state.selectedFeeder) return false;
+  const f = FEEDERS.find(x => x.id === state.selectedFeeder);
+  return f && f.breaches === 0;
+}
+
+function renderRegional() {
+  if (isEmptyFeeder()) {
+    return `
+      <div class="eagle-bg quiet-grid" style="position:absolute; inset:0;"></div>
+      <div class="eagle-grid"></div>
+      <svg class="vp-canvas" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <g stroke="#3a4150" stroke-width="0.45" fill="none" opacity="0.6">
+          <path d="M 10 50 Q 30 50, 50 50 T 90 50"/>
+          <path d="M 50 50 L 50 30 M 50 50 L 50 70 M 30 50 L 30 65 M 70 50 L 70 65"/>
+        </g>
+      </svg>
+      <div class="eagle-legend">
+        <div style="color:var(--text); font-size:11px; margin-bottom:6px; font-weight:600;">${state.selectedFeeder}</div>
+        <div style="color:var(--text-dim);">No clustered alerts in current view</div>
+        <div style="color:var(--text-faint); margin-top:8px; font-size:10px;">Network has 35 high-severity assets — none on this feeder</div>
+      </div>
+    `;
+  }
+  return `
+    <div class="eagle-bg"></div>
+    <div class="eagle-grid"></div>
+    <svg class="vp-canvas" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <!-- Closer-up feeder network — primary spine + lateral branches -->
+      <g stroke="#e83cc8" stroke-width="0.5" fill="none" opacity="0.85">
+        <path d="M 10 50 Q 30 40, 50 50 T 90 60"/>
+        <path d="M 30 40 L 28 70"/>
+        <path d="M 50 50 L 64 22 L 80 26"/>
+        <path d="M 50 50 L 56 78"/>
+        <path d="M 72 35 L 76 22"/>
+      </g>
+      <g stroke="#a82a8e" stroke-width="0.25" fill="none" opacity="0.5">
+        <path d="M 18 48 L 20 56 M 36 44 L 38 52 M 44 50 L 46 58 M 62 46 L 64 38 M 68 56 L 70 64"/>
+      </g>
+      <!-- Highlight selected cluster region -->
+      <circle cx="34" cy="38" r="6" fill="none" stroke="#e83cc8" stroke-width="0.4" stroke-dasharray="2 1" opacity="0.7"/>
+    </svg>
+
+    ${CLUSTERS.map(c => `
+      <div class="cluster severity-${c.severity}" style="left:${c.x}%;top:${c.y}%"
+           data-cluster="${c.id}" data-asset="${c.topAsset}">
+        <div class="cluster-circle"><span class="cluster-count">${c.count}</span></div>
+      </div>
+    `).join("")}
+
+    <div class="eagle-legend">
+      <div style="color:var(--text); font-size:11px; margin-bottom:6px; font-weight:600;">Numbered clusters · ${state.selectedFeeder || 'F4-NORTH'}</div>
+      <div class="lg-row"><div class="lg-swatch" style="background:#eb3232"></div>Contains high-severity</div>
+      <div class="lg-row"><div class="lg-swatch" style="background:#ff8030"></div>Medium-only</div>
+      <div class="lg-row"><div class="lg-swatch" style="background:#3cdc6e"></div>Low / informational</div>
+      <div style="color:var(--text-faint); margin-top:8px; font-size:10px;">Cluster count = assets in the area (never silently hides one)</div>
+    </div>
+  `;
+}
+
+function wireRegional() {
+  document.querySelectorAll(".cluster").forEach(c => {
+    c.addEventListener("click", () => {
+      const cluster = c.getAttribute("data-cluster");
+      const asset = c.getAttribute("data-asset");
+      // For the prototype, drilling any cluster jumps to the canonical asset view
+      setZoom("asset", { cluster, asset });
+    });
+  });
+}
+
+/* ── Severity halo helpers ───────────────────────────────────────── */
+/* SVG arc path from startDeg to endDeg (0° = 12 o'clock, clockwise). */
+function arcPath(cx, cy, r, startDeg, endDeg) {
+  const toXY = (deg) => {
+    const rad = (deg - 90) * Math.PI / 180;
+    return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+  };
+  const [sx, sy] = toXY(startDeg);
+  const [ex, ey] = toXY(endDeg);
+  const large = (endDeg - startDeg) > 180 ? 1 : 0;
+  return `M ${sx} ${sy} A ${r} ${r} 0 ${large} 1 ${ex} ${ey}`;
+}
+
+/* Severity halo — 4 colored arcs around the asset.
+   d = currentAsset() (the alert object with .breakdown).
+   Returns an absolutely positioned SVG that can be injected into
+   the overlay layer. Anchored to the breach point in the v5 PNG. */
+function renderSeverityHalo(d, anchorX = 49, anchorY = 50) {
+  const SIZE = 180;
+  const R = 75;
+  const C = SIZE / 2;
+  const STROKE = 7;
+  const colorFor = sev => sev === "high" ? "#eb3232"
+                      : sev === "med"  ? "#ff8030"
+                      :                   "#3cdc6e";
+  // 4 arcs of 85° each, separated by 5° gaps, starting at 12 o'clock.
+  // Order matches the breakdown: top-right, bottom-right, bottom-left, top-left.
+  const arcs = d.breakdown.slice(0, 4).map((b, i) => {
+    const startDeg = i * 90 + 2.5;
+    const endDeg = startDeg + 85;
+    return {
+      d: arcPath(C, C, R, startDeg, endDeg),
+      color: colorFor(b.severity),
+      opacity: Math.max(0.18, (b.value / 100) * 0.75),
+      name: b.name,
+      value: b.value
+    };
+  });
+  // Pull labels out beyond the halo edges so they don't sit inside the
+  // arcs. Each label carries its threat's severity as a coloured edge.
+  const lbl = (b, side) => {
+    const styles = {
+      top:    `left:50%; top:-12px; transform:translate(-50%, -100%);`,
+      right:  `right:-12px; top:50%; transform:translate(100%, -50%);`,
+      bottom: `left:50%; bottom:-12px; transform:translate(-50%, 100%);`,
+      left:   `left:-12px; top:50%; transform:translate(-100%, -50%);`
+    }[side];
+    return `<div class="halo-label ${b.severity}" style="${styles}">${b.name}<span class="val">${b.value}</span></div>`;
+  };
+  return `
+    <div class="severity-halo" style="left:${anchorX}%; top:${anchorY}%; width:${SIZE}px; height:${SIZE}px;">
+      <svg width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
+        ${arcs.map(a => `
+          <path d="${a.d}" stroke="${a.color}" stroke-width="${STROKE}"
+                fill="none" opacity="${a.opacity}" stroke-linecap="round"/>
+        `).join("")}
+      </svg>
+      ${lbl(d.breakdown[0], "top")}
+      ${lbl(d.breakdown[1], "right")}
+      ${lbl(d.breakdown[2], "bottom")}
+      ${lbl(d.breakdown[3], "left")}
+    </div>
+  `;
+}
+
+/* ── Ghost outline (X-ray) — occluded assets seen through canopy ── */
+/* SVG silhouettes positioned over the v5 PNG at the projected
+   screen coords of assets we know are visually occluded. Coords
+   are normalized % of viewport (calibrated against the FILL crop). */
+function renderGhostLayer() {
+  // (x_pct, y_top_pct, height_pct, width_pct, id) — pole skeletons
+  const occluded = [
+    { id: "POLE-4554", x: 30, y: 36, h: 22, w: 0.6, arm: 4.0 },  // mid-distance left, behind canopy
+    { id: "POLE-4556", x: 25, y: 42, h: 16, w: 0.5, arm: 3.0 },  // farther left
+    { id: "POLE-4555", x: 67, y: 40, h: 18, w: 0.55, arm: 3.5 }  // mid right, behind orange-flagged tree
+  ];
+  const parts = occluded.map(p => {
+    const top = p.y;
+    const bot = p.y + p.h;
+    const centerX = p.x;
+    const armY = top + 6;
+    // Pill label uses foreignObject so HTML/CSS styling works inside SVG —
+    // gives us a proper readable pill against vegetation.
+    return `
+      <g>
+        <line class="ghost-pole" x1="${centerX}%" y1="${top}%" x2="${centerX}%" y2="${bot}%"/>
+        <line class="ghost-pole" x1="${centerX - p.arm/2}%" y1="${armY}%" x2="${centerX + p.arm/2}%" y2="${armY}%"/>
+        <line class="ghost-pole" x1="${centerX - p.arm/4}%" y1="${armY - 1.5}%" x2="${centerX - p.arm/4}%" y2="${armY + 0.5}%"/>
+        <line class="ghost-pole" x1="${centerX}%" y1="${armY - 1.5}%" x2="${centerX}%" y2="${armY + 0.5}%"/>
+        <line class="ghost-pole" x1="${centerX + p.arm/4}%" y1="${armY - 1.5}%" x2="${centerX + p.arm/4}%" y2="${armY + 0.5}%"/>
+        <foreignObject x="${centerX - 8}%" y="${top - 5}%" width="80" height="30">
+          <span xmlns="http://www.w3.org/1999/xhtml" class="ghost-label-pill">${p.id}</span>
+        </foreignObject>
+      </g>
+    `;
+  }).join("");
+  return `<svg class="ghost-layer">${parts}</svg>`;
+}
+
+/* ── Asset zoom — overlays on top of the v5 PNG ─────────────── */
+function renderAssetOverlays() {
+  // The v5 PNG depicts POLE-4553 specifically. Breach + clearance tag are
+  // only meaningful when the panel is showing 4553. When Prev/Next moves
+  // the panel to another asset, hide those overlays and show a small
+  // disclaimer chip — the prototype keeps the same scene, but the panel
+  // cycles through the queue.
+  const d = currentAsset();
+  const onCanonical = d.id === "POLE-4553";
+
+  // Positions are %-of-aspect-frame (16:9, fills the v5 PNG exactly).
+  // Calibrated from render_v5.py projection:
+  //   POLE-4553 trunk      → PNG x ≈ 935 / 1600 = 58.4%
+  //   POLE-4553 mid-pole   → PNG y ≈ 405 / 900  = 45.0%
+  //   Breach contact point → PNG (957, 426)     = (59.8%, 47.3%)
+  const pole   = { x: 58.4, y: 41.0 };   // top of pole — leader anchors here
+  const halo   = { x: 58.4, y: 45.5 };   // wraps the asset, NOT the breach
+  const breach = { x: 60.0, y: 47.5 };   // actual conductor contact point
+  const tag    = { x: 60.5, y: 56.0 };   // clearance number below breach
+  const chip   = { x: 76.0, y: 36.0 };   // upper-right, clear of right halo label
+
+  const sevClass = d.severity === "HIGH" ? "" : d.severity === "MED" ? "med" : "low";
+  const sevColor = d.severity === "HIGH" ? "var(--red)"
+                 : d.severity === "MED" ? "var(--orange)"
+                 : "var(--green)";
+
+  let canonicalOverlays = "";
+  if (onCanonical) {
+    // Leader anchors at the ASSET (pole top), not at the breach.
+    // Spatial-truth principle: the chip describes the asset, so the
+    // line should point at the asset. Breach marker remains where
+    // the conductor contacts the vegetation, slightly offset.
+    canonicalOverlays = `
+      ${renderSeverityHalo(d, halo.x, halo.y)}
+      <svg class="leader-svg">
+        <defs>
+          <marker id="dot" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6">
+            <circle cx="5" cy="5" r="4" fill="#eb3232" stroke="white" stroke-width="1"/>
+          </marker>
+        </defs>
+        <line id="leaderLine"
+              x1="${pole.x}%" y1="${pole.y}%" x2="${chip.x - 1.5}%" y2="${chip.y}%"
+              stroke="#f24c34" stroke-width="2"
+              marker-start="url(#dot)" marker-end="url(#dot)" />
+      </svg>
+      <div class="breach-marker" style="left:${breach.x}%; top:${breach.y}%"
+           title="Clearance breach — 1.3 m below NESC">
+        <div class="core"></div>
+      </div>
+      <div class="clearance-tag" style="left:${tag.x}%; top:${tag.y}%">1.3 m</div>
+    `;
+  }
+
+  // Capture-mode disclaimer when the panel isn't pointing at POLE-4553
+  const captureNote = !onCanonical ? `
+    <div style="position:absolute; top:12px; left:50%; transform:translateX(-50%);
+                background:rgba(15,18,22,0.85); border:1px solid var(--line-2);
+                color:var(--text-dim); font-size:11px; padding:6px 12px;
+                border-radius:999px; backdrop-filter:blur(6px); pointer-events:auto;">
+      Viewport showing capture for <b style="color:var(--text)">POLE-4553</b>
+      · panel cycling to <b style="color:${sevColor}">${d.id}</b>
+    </div>
+  ` : "";
+
+  return `
+    ${canonicalOverlays}
+    ${captureNote}
+    <div class="asset-chip" style="left:${chip.x}%; top:${chip.y}%; transform: translateY(-50%);">
+      <div class="ac-id">${d.id.replace("-", " ")}</div>
+      <div class="ac-score">
+        <span>${d.score}</span>
+        <span class="ac-severity" style="background:${sevColor}">${d.severity}</span>
+      </div>
+      <div class="ac-sub">${d.worstThreat} · ${d.breakdown[0]?.sub || ""}</div>
+      <div class="ac-link" data-action="open-detail">↳ See alert details →</div>
+    </div>
+    <!-- Scan-position legend — explains the small green dot in the
+         v5 PNG, which marks the LiDAR survey position. Feeds the
+         "freshness" trust dimension (01-align.md). -->
+    <div class="scan-legend">
+      <span class="green-dot"></span>
+      <span><b>Scan position</b> · captured 2026-05-26 · 18:42 UTC</span>
+    </div>
+  `;
+}
+
+function wireAssetOverlays() {
+  document.querySelectorAll(".asset-chip .ac-link, .breach-marker").forEach(el => {
+    el.addEventListener("click", () => {
+      // Flash the detail panel by scrolling it to top
+      document.getElementById("sidepanel").scrollTop = 0;
+      toast("Showing alert detail");
+    });
+  });
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ *  Side panel renderers
+ * ─────────────────────────────────────────────────────────────────── */
+function renderSidepanel() {
+  const sp = document.getElementById("sidepanel");
+  if (state.zoom === "eagle")    sp.innerHTML = renderFeederQueue();
+  if (state.zoom === "regional") sp.innerHTML = renderRankedQueue();
+  if (state.zoom === "asset")    sp.innerHTML = renderDetail();
+  wirePanelInteractions();
+}
+
+function renderFeederQueue() {
+  return `
+    <div class="panel-tabs">
+      <div class="panel-tab active">Feeders</div>
+      <div class="panel-tab">Filters</div>
+      <div class="panel-tab">Saved views</div>
+    </div>
+    <div class="panel-body">
+      <div class="section">
+        <div class="section-label">Top feeders · capture 2026-05-26</div>
+        <div class="row"><span class="k">Network composite</span><span class="v">71</span></div>
+        <div class="row"><span class="k">High-severity assets</span><span class="v">35</span></div>
+        <!-- Network-level Δ since previous capture. Per the discover.md
+             journey: when a new capture lands, "tell me what changed"
+             is the first job. Calling this out here, not just at asset level. -->
+        <div class="row">
+          <span class="k">Δ since last capture</span>
+          <span class="v" style="color:var(--red-soft)">+6 high-severity ↑</span>
+        </div>
+        <div class="row">
+          <span class="k">New alerts this week</span>
+          <span class="v" style="color:var(--yellow)">4 ↗</span>
+        </div>
+      </div>
+      ${FEEDERS.map((f, i) => `
+        <div class="feeder-item" data-feeder="${f.id}">
+          <div class="fhd">
+            <span class="fid">${i+1}. ${f.name}</span>
+            <span class="fscore">${f.score}</span>
+          </div>
+          <div class="fsub">${f.assetCount.toLocaleString()} assets · ${f.breaches} breaches</div>
+          <div class="fbar"><div style="width:${f.score}%"></div></div>
+        </div>
+      `).join("")}
+      <div class="help-link">View all 24 feeders →</div>
+    </div>
+  `;
+}
+
+function renderRankedQueue() {
+  /* Empty / no-red state — explicit absence-of-risk, not silence.
+     The design principle: an empty queue must NOT be confused with
+     "all clear" because the model could have missed something. We
+     show why it's quiet and what the network looks like instead. */
+  if (isEmptyFeeder()) {
+    const f = FEEDERS.find(x => x.id === state.selectedFeeder);
+    return `
+      <div class="panel-tabs">
+        <div class="panel-tab active">Queue</div>
+        <div class="panel-tab">Map filters</div>
+        <div class="panel-tab">Audit</div>
+      </div>
+      <div class="panel-body">
+        <div class="empty-state">
+          <div class="es-icon">✓</div>
+          <h3>No high-severity assets in current view</h3>
+          <p>
+            This feeder has <b>${f.assetCount}</b> assets and <b>0 breaches</b> at last
+            capture. Absence-of-red is not the same as all-clear — the model could be
+            under-confident on this feeder, or new threats may not have appeared yet.
+          </p>
+          <div class="es-stats">
+            <div class="es-stat-row"><span class="k">Feeder composite</span><span class="v">${f.score} / 100</span></div>
+            <div class="es-stat-row"><span class="k">Last capture</span><span class="v">2026-05-26</span></div>
+            <div class="es-stat-row"><span class="k">Model confidence (this feeder)</span><span class="v" style="color:var(--yellow)">68%</span></div>
+            <div class="es-stat-row"><span class="k">Δ vs last capture</span><span class="v">−3 ↓</span></div>
+          </div>
+          <button class="es-back" data-go-back>← Back to network view</button>
+          <div class="es-warning">
+            Network-wide: <b style="color:var(--red-soft)">35 high-severity</b> across 5 other feeders.
+            Click back to see them — they need attention more than this one.
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="panel-tabs">
+      <div class="panel-tab active">Queue</div>
+      <div class="panel-tab">Map filters</div>
+      <div class="panel-tab">Audit</div>
+    </div>
+    <div class="panel-body">
+      <div class="section">
+        <div class="section-label">Ranked queue · ${state.selectedFeeder || 'F4-NORTH'}</div>
+        <div class="row"><span class="k">Region composite</span><span class="v">76</span></div>
+        <div class="row"><span class="k">High-severity assets</span><span class="v">12 of 44</span></div>
+      </div>
+      ${CLUSTER_ASSETS.map((a, i) => `
+        <div class="queue-item ${a.id === 'POLE-4553' ? 'selected' : ''}" data-asset="${a.id}">
+          <div class="rank">${i+1}.</div>
+          <div>
+            <div class="qid">${a.id}</div>
+            <div class="qsub">${a.top} · ${a.lastAction}</div>
+          </div>
+          <div class="qscore" style="color:${scoreColor(a.score)}">${a.score}</div>
+        </div>
+      `).join("")}
+      <div class="help-link">Show all 44 ranked →</div>
+    </div>
+  `;
+}
+
+/* ── Module tab row (top of panel) — matches hi-fi frame 75:2 ── */
+function renderModuleTabs() {
+  const mods = [
+    { id: "Properties", label: "Properties" },
+    { id: "Control",    label: "Control" },
+    { id: "Poles",      label: "Poles" },
+    { id: "Layers",     label: "Layers" },
+    { id: "FEA",        label: "FEA" },
+    { id: "Alerts",     label: "Alerts", badge: 47 }
+  ];
+  const tabs = mods.map(m => `
+    <div class="module-tab ${m.id === state.activeModule ? 'active' : ''}" data-module="${m.id}">
+      <span>${m.label}</span>
+      ${m.badge ? `<span class="badge">${m.badge}</span>` : ""}
+    </div>
+  `).join("");
+  return `
+    <div class="module-tabs">
+      ${tabs}
+      <div class="module-tab" data-module="__add" style="flex: 0 0 36px;"><span class="add-icon">+</span></div>
+    </div>
+  `;
+}
+
+/* Placeholders for non-Alerts modules — honest about prototype scope */
+function renderModulePlaceholder(modId) {
+  const copy = {
+    Properties: {
+      title: "Properties",
+      body: "Asset-level data: pole class, height, owner, install date, GPS, ATS link, capture provenance.",
+      pills: ["pole class", "height", "owner", "ATS link", "captures"]
+    },
+    Control: {
+      title: "Control",
+      body: "Time scrubber, capture switcher, view bookmarks, snapshot export.",
+      pills: ["timeline", "captures", "bookmarks", "snapshots"]
+    },
+    Poles: {
+      title: "Poles",
+      body: "Per-pole inspector — composite score, threats, hardware history, attached spans.",
+      pills: ["score", "threats", "hardware", "spans"]
+    },
+    Layers: {
+      title: "Layers",
+      body: "Toggle visibility of LiDAR classification, conductors, terrain, vegetation buffer, breach markers.",
+      pills: ["LiDAR", "conductors", "terrain", "vegetation", "breaches"]
+    },
+    FEA: {
+      title: "FEA · Physics",
+      body: "Finite-element analysis — wind / ice / temperature scenarios, span tension, structural loads.",
+      pills: ["wind", "ice", "temperature", "tension", "loads"]
+    }
+  }[modId] || { title: "Module", body: "—", pills: [] };
+  return `
+    <div class="module-placeholder">
+      <h3>${copy.title}</h3>
+      <p>${copy.body}</p>
+      <div class="badge-row">
+        ${copy.pills.map(p => `<span class="pill">${p}</span>`).join("")}
+      </div>
+      <div class="note">
+        Not in scope for this design challenge — the deliverable focuses on the <b>Alerts</b> module.
+        Click <b>Alerts</b> above to return.
+      </div>
+    </div>
+  `;
+}
+
+/* ── Section + sub-section renderers (Alerts module) ─────────────── */
+function renderSummary(d) {
+  return `
+    <div class="sub-tabs">
+      ${["Overview","Reasoning","Assignees"].map(t =>
+        `<button class="sub-tab ${t === state.summarySubTab ? 'active' : ''}" data-subtab="${t}">${t}</button>`
+      ).join("")}
+    </div>
+    ${state.summarySubTab === "Overview" ? renderSummaryOverview(d) : ""}
+    ${state.summarySubTab === "Reasoning" ? renderSummaryReasoning(d) : ""}
+    ${state.summarySubTab === "Assignees" ? renderSummaryAssignees(d) : ""}
+  `;
+}
+
+function renderSummaryOverview(d) {
+  const deltaClass = d.deltaSinceCapture > 0 ? "" : d.deltaSinceCapture < 0 ? "neg" : "flat";
+  const deltaSign  = d.deltaSinceCapture > 0 ? "+" : "";
+  const deltaArrow = d.deltaSinceCapture > 0 ? "↑" : d.deltaSinceCapture < 0 ? "↓" : "—";
+  const sevClass = d.severity === "HIGH" ? "high" : d.severity === "MED" ? "med" : "low";
+  return `
+    <!-- 1. HEADER · asset ID + provenance (frame 33 §1) -->
+    <div class="asset-header">
+      <div class="ah-id">${d.id}</div>
+      <div class="ah-provenance">
+        <span>${d.type || "Wood pole"}</span>
+        <span>${d.height || "—"}</span>
+        <span>install ${d.install || "—"}</span>
+        <span>feeder ${d.feeder || "—"}</span>
+      </div>
+    </div>
+
+    <!-- 2. COMPOSITE SCORE · visual hero (frame 33 §2 — single number) -->
+    <div class="composite-hero">
+      <div>
+        <div class="score-num">${d.score}</div>
+        <div class="score-out-of">of 100</div>
+      </div>
+      <div class="score-meta">
+        <span class="sev-pill ${sevClass}">${d.severity}</span>
+        <div class="delta ${deltaClass}">
+          Δ since last capture <b>${deltaSign}${d.deltaSinceCapture} ${deltaArrow}</b>
+        </div>
+        <div class="meta-row">
+          Worst <b>${d.worstThreat}</b> <span class="sep">·</span>
+          Confidence <b>${d.confidence}%</b>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. THREAT BREAKDOWN · ranked, clickable (frame 33 §3) -->
+    <div class="section">
+      <div class="section-label">Threat breakdown · ranked by contribution</div>
+      ${d.breakdown.map(b => `
+        <div class="breakdown-row" data-threat="${b.name}" style="cursor:pointer;">
+          <div>${b.name}</div>
+          <div>
+            <div class="breakdown-bar ${b.severity}"><div style="width:${b.value}%"></div></div>
+            <div class="breakdown-sub">${b.sub}</div>
+          </div>
+          <div class="breakdown-num">${b.value}</div>
+        </div>
+      `).join("")}
+    </div>
+
+    <!-- 4. RECOMMENDED ACTION · most valuable single field (frame 33 §4) -->
+    ${d.recommendation ? `
+      <div class="rec">
+        <div class="rec-label">Recommended action</div>
+        <div class="rec-title">${d.recommendation.action}</div>
+        <div class="rec-meta">
+          <div><span class="lk">Within</span><span class="vl">${d.recommendation.within}</span></div>
+          <div><span class="lk">Confidence</span><span class="vl">${d.recommendation.confidence}%</span></div>
+        </div>
+        <div class="rec-body">${d.recommendation.body}</div>
+        <div class="rec-actions">
+          <button class="btn btn-primary" data-act="create-wo">CREATE WORK ORDER</button>
+          <button class="btn btn-secondary" data-act="assign">ASSIGN…</button>
+        </div>
+      </div>
+    ` : ""}
+
+    <!-- 5. ALTERNATIVE · second-best option (frame 33 §5) -->
+    ${d.alternative ? `
+      <div class="alt">
+        <div class="alt-lab">Alternative</div>
+        ${d.alternative}
+      </div>
+    ` : ""}
+
+    <!-- 6. ACTION MENU · full six commitment levels (frame 33 §6) -->
+    <div class="more-actions">
+      <div class="section-label">More actions</div>
+      <button data-act="watch">Watch</button>
+      <button data-act="schedule">Schedule</button>
+      <button data-act="assign">Assign</button>
+      <button data-act="create-wo" class="commit">Work order</button>
+      <button data-act="escalate">Escalate</button>
+      <button data-act="dismiss">Dismiss</button>
+    </div>
+
+    <!-- 8. AUDIT TRAIL · regulator's view (frame 33 §8) — surfaced in Summary -->
+    <div class="audit-trail">
+      <div class="section-label" style="padding:0 0 8px 0;">Audit trail</div>
+      <div class="at-row"><span class="k">Rules fired</span><span class="v">${(d.rules && d.rules.length) ? d.rules.join(" · ") : "— (no thresholds breached)"}</span></div>
+      <div class="at-row"><span class="k">Source</span><span class="v">${d.source || "—"}</span></div>
+      <span class="audit-link" data-act="audit-detail">View full rule chain →</span>
+    </div>
+  `;
+}
+
+function renderSummaryReasoning(d) {
+  return `
+    <div class="section">
+      <div class="section-label">Why this score</div>
+      <p style="color:var(--text-dim); font-size:12px; line-height:1.5;">
+        Composite is a weighted sum across all detected threats on this asset. ${d.worstThreat}
+        carries the most weight here (${d.breakdown[0].value} of ${d.score}).
+      </p>
+    </div>
+    <div class="section">
+      <div class="section-label">Rules contributing</div>
+      ${d.breakdown.map(b => `
+        <div style="padding:6px 0; font-size:12px;">
+          <b>${b.name}</b> · ${b.sub}<br>
+          <span style="color:var(--text-faint); font-size:11px;">
+            Rule: ${b.name.toLowerCase()}.severity.${b.severity} · weight ${(b.value/100).toFixed(2)}
+          </span>
+        </div>
+      `).join("")}
+    </div>
+    <div class="section">
+      <div class="section-label">Model</div>
+      <div class="row"><span class="k">Detector version</span><span class="v">veg-detect v3.4 · clearance v2.1</span></div>
+      <div class="row"><span class="k">Capture freshness</span><span class="v">2026-05-26 (1 day)</span></div>
+      <div class="row"><span class="k">Regulatory profile</span><span class="v">AS 5577 · NESC FAC-003</span></div>
+    </div>
+  `;
+}
+
+function renderSummaryAssignees(d) {
+  return `
+    <div class="section">
+      <div class="section-label">Currently assigned</div>
+      <div class="row"><span class="k">Owner</span><span class="v">— (unassigned)</span></div>
+      <div class="row"><span class="k">Crew</span><span class="v">— (no work order yet)</span></div>
+    </div>
+    <div class="section">
+      <div class="section-label">Suggested</div>
+      <div style="padding:6px 0; font-size:12px;">
+        <b>F4 vegetation crew</b><br>
+        <span style="color:var(--text-faint); font-size:11px;">Available · 3 work orders in queue · closest crew (12 km)</span>
+      </div>
+      <div style="padding:6px 0; font-size:12px;">
+        <b>F4 line crew</b><br>
+        <span style="color:var(--text-faint); font-size:11px;">Available · 1 work order in queue · 18 km</span>
+      </div>
+    </div>
+    <div class="section">
+      <button class="btn btn-secondary" data-act="assign">ASSIGN TO F4 VEG CREW</button>
+    </div>
+  `;
+}
+
+function renderThreats(d) {
+  return `
+    <div class="section">
+      <div class="section-label">All detected threats — ${d.breakdown.length}</div>
+      ${d.breakdown.map(b => `
+        <div style="padding:10px 0; border-bottom:1px solid var(--line);">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div><b>${b.name}</b> <span class="pill ${b.severity === 'high' ? 'red' : b.severity === 'med' ? 'orange' : 'green'}">${b.severity.toUpperCase()}</span></div>
+            <div style="font-size:18px; font-weight:700;">${b.value}</div>
+          </div>
+          <div class="breakdown-bar ${b.severity}" style="margin-top:6px;"><div style="width:${b.value}%"></div></div>
+          <div style="color:var(--text-dim); font-size:11px; margin-top:6px;">${b.sub}</div>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+function renderHistoryTab(d) {
+  return `
+    <div class="history">
+      <div class="section-label" style="padding-top: 16px;">Full history · ${d.id}</div>
+      ${d.history.map(h => `
+        <div class="history-row">
+          <div class="dot"></div>
+          <div class="date">${h.date}</div>
+          <div class="desc">${h.desc}</div>
+          <div class="delta ${h.neg ? 'neg' : ''}">${h.delta}</div>
+        </div>
+      `).join("")}
+      <div style="padding:14px 0; color:var(--text-faint); font-size:11px;">
+        Captures: 3 · Inspections: 2 · Work orders: 1
+      </div>
+    </div>
+  `;
+}
+
+function renderAudit(d) {
+  return `
+    <div class="section">
+      <div class="section-label">Decision audit</div>
+      <p style="color:var(--text-dim); font-size:12px; line-height:1.5; margin:0 0 12px 0;">
+        Every action taken on this asset is logged with timestamp, user, and rule-trace snapshot.
+        Required for regulator filings (AS 5577 § 6.4).
+      </p>
+    </div>
+    <div class="section">
+      <div class="section-label">Recent decisions</div>
+      <div style="padding:8px 0; font-size:12px;">
+        <b>2026-03-15</b> · sira.yli@neara.com · Inspected, marked no-action<br>
+        <span style="color:var(--text-faint); font-size:11px;">Rule chain: veg-detect v3.4 / clearance v2.0</span>
+      </div>
+      <div style="padding:8px 0; font-size:12px;">
+        <b>2025-11-02</b> · field-ops@utility.example · Trim — completed<br>
+        <span style="color:var(--text-faint); font-size:11px;">WO-21987 · crew F4-veg · cost AUD 2,140</span>
+      </div>
+    </div>
+    <div class="section">
+      <button class="btn btn-secondary" data-act="export-audit">EXPORT AUDIT TRAIL</button>
+    </div>
+  `;
+}
+
+function renderDetail() {
+  // Non-Alerts modules show a placeholder explaining what they'd carry.
+  if (state.activeModule !== "Alerts") {
+    return renderModuleTabs() + `<div class="panel-body">${renderModulePlaceholder(state.activeModule)}</div>`;
+  }
+
+  const d = currentAsset();
+  const prevDisabled = state.assetIndex <= 0;
+  const nextDisabled = state.assetIndex >= ASSET_DETAILS.length - 1;
+
+  // Body switches by detailTab; Summary itself has sub-tabs.
+  let body = "";
+  if (state.detailTab === "Summary") body = renderSummary(d);
+  else if (state.detailTab === "Threats") body = renderThreats(d);
+  else if (state.detailTab === "History") body = renderHistoryTab(d);
+  else if (state.detailTab === "Audit")  body = renderAudit(d);
+
+  return `
+    ${renderModuleTabs()}
+    <div class="detail-head">
+      <div class="detail-title">
+        <span>Alert: ${d.id} (${d.rank} of 47)</span>
+        <div class="nav">
+          <button data-nav="prev" ${prevDisabled ? 'disabled' : ''}>‹ Prev</button>
+          <button data-nav="current">Current</button>
+          <button data-nav="next" ${nextDisabled ? 'disabled' : ''}>Next ›</button>
+        </div>
+      </div>
+    </div>
+    <div class="panel-tabs">
+      ${["Summary","Threats","History","Audit"].map(t =>
+        `<div class="panel-tab ${t === state.detailTab ? 'active' : ''}" data-tab="${t}">${t}</div>`
+      ).join("")}
+    </div>
+    <div class="panel-body">${body}</div>
+  `;
+}
+
+function wirePanelInteractions() {
+  document.querySelectorAll(".feeder-item").forEach(el => {
+    el.addEventListener("click", () => {
+      const f = el.getAttribute("data-feeder");
+      setZoom("regional", { feeder: f });
+    });
+  });
+  document.querySelectorAll("[data-go-back]").forEach(el => {
+    el.addEventListener("click", () => setZoom("eagle"));
+  });
+  document.querySelectorAll(".queue-item").forEach(el => {
+    el.addEventListener("click", () => {
+      const a = el.getAttribute("data-asset");
+      setZoom("asset", { asset: a });
+    });
+  });
+  // Module-level tabs (Properties/Control/Poles/Layers/FEA/Alerts)
+  document.querySelectorAll(".module-tab").forEach(b => {
+    b.addEventListener("click", () => {
+      const m = b.getAttribute("data-module");
+      if (m === "__add") {
+        toast("Add custom module — picker would open here");
+        return;
+      }
+      state.activeModule = m;
+      render();
+    });
+  });
+  // Section-level tabs (Summary/Threats/History/Audit) — now actually switch content
+  document.querySelectorAll(".panel-tab").forEach(b => {
+    b.addEventListener("click", () => {
+      const t = b.getAttribute("data-tab");
+      if (!t) return;
+      state.detailTab = t;
+      render();
+    });
+  });
+  // Sub-tabs under Summary (Overview/Reasoning/Assignees)
+  document.querySelectorAll(".sub-tab").forEach(b => {
+    b.addEventListener("click", () => {
+      state.summarySubTab = b.getAttribute("data-subtab");
+      render();
+    });
+  });
+  document.querySelectorAll("[data-act]").forEach(b => {
+    b.addEventListener("click", () => {
+      const a = b.getAttribute("data-act");
+      const msgs = {
+        "create-wo": "Work order WO-23184 created · assigned to F4 crew · due 2026-06-26",
+        "assign":    "Assignee picker would open here",
+        "watch":     "POLE-4553 added to watch list",
+        "schedule":  "Schedule next inspection — picker opens here",
+        "escalate":  "Escalated to regional supervisor",
+        "dismiss":   "Dismissed · audit trail logged"
+      };
+      toast(msgs[a] || "Action triggered");
+    });
+  });
+  // Prev / Current / Next — actually cycle the alert queue
+  document.querySelectorAll("[data-nav]").forEach(b => {
+    if (b.hasAttribute("disabled")) return;
+    b.addEventListener("click", () => {
+      const dir = b.getAttribute("data-nav");
+      const before = state.assetIndex;
+      if (dir === "prev" && state.assetIndex > 0) state.assetIndex--;
+      else if (dir === "next" && state.assetIndex < ASSET_DETAILS.length - 1) state.assetIndex++;
+      else if (dir === "current") state.assetIndex = 0;   // canonical
+      const after = state.assetIndex;
+      if (after !== before) {
+        const a = currentAsset();
+        toast(`${dir === "prev" ? "← Prev" : dir === "next" ? "Next →" : "Current"}: ${a.id} (${a.score})`);
+      }
+      render();
+    });
+  });
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ *  Helpers
+ * ─────────────────────────────────────────────────────────────────── */
+function scoreColor(s) {
+  if (s >= 75) return "var(--red-soft)";
+  if (s >= 50) return "var(--orange)";
+  if (s >= 25) return "var(--yellow)";
+  return "var(--green)";
+}
+
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+/* ── Top-level button wiring ──────────────────────────────────────── */
+document.getElementById("btnZoomOut").addEventListener("click", () => {
+  if (state.zoom === "asset") setZoom("regional", { feeder: state.selectedFeeder || "F4-NORTH" });
+  else if (state.zoom === "regional") setZoom("eagle");
+});
+document.getElementById("btnCompass").addEventListener("click", () => {
+  state.compassVisible = !state.compassVisible;
+  renderViewport();
+});
+document.getElementById("btnGhost").addEventListener("click", () => {
+  if (state.zoom !== "asset") {
+    toast("Ghost outline (X-ray) is only available in asset view");
+    return;
+  }
+  state.ghostVisible = !state.ghostVisible;
+  renderViewport();
+  if (state.ghostVisible) toast("X-ray on — showing 3 occluded assets behind canopy");
+});
+document.getElementById("btnResetView").addEventListener("click", () => {
+  toast("View reset to fit");
+});
+
+/* Initial render — honour URL hash so screenshots / deep-links can jump
+   to a specific zoom state (e.g. prototype.html#asset). */
+const hash = (window.location.hash || "").replace("#", "");
+if (hash === "regional") {
+  state.zoom = "regional";
+  state.selectedFeeder = "F4-NORTH";
+} else if (hash === "asset") {
+  state.zoom = "asset";
+  state.selectedFeeder = "F4-NORTH";
+  state.selectedCluster = "C1";
+  state.selectedAsset = "POLE-4553";
+} else if (hash === "asset-compass") {
+  state.zoom = "asset";
+  state.selectedFeeder = "F4-NORTH";
+  state.selectedCluster = "C1";
+  state.selectedAsset = "POLE-4553";
+  state.compassVisible = true;
+} else if (hash === "asset-ghost") {
+  state.zoom = "asset";
+  state.selectedFeeder = "F4-NORTH";
+  state.selectedCluster = "C1";
+  state.selectedAsset = "POLE-4553";
+  state.ghostVisible = true;
+} else if (hash === "empty") {
+  state.zoom = "regional";
+  state.selectedFeeder = "F6-INDUSTRIAL";
+} else if (hash === "asset-fea") {
+  state.zoom = "asset";
+  state.selectedFeeder = "F4-NORTH";
+  state.selectedAsset = "POLE-4553";
+  state.activeModule = "FEA";
+} else if (hash === "asset-threats") {
+  state.zoom = "asset";
+  state.selectedFeeder = "F4-NORTH";
+  state.selectedAsset = "POLE-4553";
+  state.detailTab = "Threats";
+} else if (hash === "asset-next") {
+  state.zoom = "asset";
+  state.selectedFeeder = "F4-NORTH";
+  state.selectedAsset = "POLE-4571";
+  syncAssetIndex("POLE-4571");
+}
+render();
+</script>
+</body>
+</html>
